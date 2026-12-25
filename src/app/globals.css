@@ -1030,6 +1030,71 @@ details[open] summary svg {
   background: white;
   box-shadow: 0 2px 6px #0c251c0f;
 }
+.voiceOpen {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  text-align: left;
+  color: var(--pine);
+  background: #edf6f1;
+  border-radius: 15px;
+}
+.voiceOpen:hover {
+  background: var(--sea);
+}
+.voiceOpen small {
+  display: block;
+  color: #476660;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.voiceOpen .row {
+  gap: 1px;
+  font-size: 14px;
+}
+.voiceIcon {
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--pine);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+}
+.voicePanel {
+  gap: 14px;
+  padding-top: 12px;
+}
+.voiceGuide {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  text-align: center;
+  padding: 20px 14px 16px;
+  border-radius: 17px;
+  background: #edf6f1;
+  text-wrap: pretty;
+}
+.voiceGuide p {
+  font-weight: 600;
+}
+.voiceGuide small {
+  color: #476660;
+}
+.voiceMic {
+  min-width: 154px;
+  min-height: 52px;
+  border-radius: 28px;
+  margin: 11px 0;
+  box-shadow: 0 0 0 6px #dcece3;
+}
+.voiceMic.live {
+  background: var(--red);
+  color: white;
+  box-shadow: 0 0 0 6px #f4e3db;
+}
 .hintLine {
   font-size: 14px;
   margin: -12px 0 -9px;

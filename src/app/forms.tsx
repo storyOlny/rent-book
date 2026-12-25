@@ -1,5 +1,7 @@
 import { useRef, useEffect, useState, type ReactNode, type FormEvent } from 'react'
-import { X, ChevronDown, ChevronRight, Check, Info, TriangleAlert } from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Check, Info, TriangleAlert, Mic } from 'lucide-react'
+import { VoiceEntry } from './voice'
+import type { PaymentDraft } from '@/lib/spoken-payment'
 import {
   contract,
   cents,
@@ -450,6 +452,25 @@ export function PaymentForm({
     [note, setNote] = useState(current?.note ?? '')
   const [error, setError] = useState(''),
     [confirm, setConfirm] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  const [filled, setFilled] = useState('')
+  function fill(draft: PaymentDraft) {
+    setAmount(price(draft.amount))
+    if (draft.type) setType(draft.type)
+    if (draft.date) setDate(draft.date)
+    if (draft.method) setMethod(draft.method)
+    if (draft.note) setNote(draft.note)
+    const fields = [
+      draft.type && '类型',
+      '金额',
+      draft.date && '日期',
+      draft.method && '方式',
+      draft.note && '备注',
+    ]
+    setFilled(fields.filter(Boolean).join('、'))
+    setError('')
+    setSpeaking(false)
+  }
   const other = summary(
     l,
     book.receipts.filter((r) => r.id !== current?.id),
@@ -480,9 +501,35 @@ export function PaymentForm({
       setError((e as Error).message)
     }
   }
+  if (!current && speaking) {
+    return (
+      <VoiceEntry lease={l} book={book} type={type} back={() => setSpeaking(false)} fill={fill} />
+    )
+  }
   return (
     <form onSubmit={submit}>
       <div className="formBody">
+        {!current && (
+          <button
+            type="button"
+            className="voiceOpen"
+            disabled={busy}
+            onClick={() => setSpeaking(true)}
+            aria-label={filled ? '重新语音填单' : '语音填单'}
+          >
+            <span className="voiceIcon">
+              <Mic size={20} />
+            </span>
+            <span role="status">
+              <b>{filled ? '已填入，请核对' : '语音填单'}</b>
+              <small>{filled || '说出一笔收付，核对后再记账'}</small>
+            </span>
+            <span className="row">
+              {filled && '重说'}
+              <ChevronRight size={18} />
+            </span>
+          </button>
+        )}
         <div className="switches">
           {(Object.keys(kinds) as Receipt['type'][]).map((k) => (
             <button
@@ -493,6 +540,7 @@ export function PaymentForm({
                 setType(k)
                 setAmount('')
                 setError('')
+                setFilled('')
               }}
             >
               {kinds[k]}
