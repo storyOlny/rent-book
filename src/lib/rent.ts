@@ -83,6 +83,9 @@ export const action = z.discriminatedUnion('op', [
   z.object({ op: z.literal('collect'), receipt: payment }).strict(),
   z.object({ op: z.literal('correct'), receipt: payment }).strict(),
   z.object({ op: z.literal('void'), id: uuid }).strict(),
+  z.object({ op: z.literal('restoreReceipt'), id: uuid }).strict(),
+  z.object({ op: z.literal('deleteLease'), id: uuid }).strict(),
+  z.object({ op: z.literal('restoreLease'), id: uuid }).strict(),
   z.object({ op: z.literal('archive'), id: uuid, archived: z.boolean() }).strict(),
 ])
 export type Lease = z.infer<typeof contract>
@@ -94,9 +97,21 @@ export type Entry = Receipt & {
   updatedBy?: string
   updatedAt?: string
   voided?: boolean
+  restored?: boolean
 }
 export type RecordLease = Lease & { archived?: boolean }
-export type Book = { revision: number; leases: RecordLease[]; receipts: Entry[] }
+type RemovedLease = { lease: RecordLease; receipts: Entry[]; by: string; at: string }
+export type Book = {
+  revision: number
+  leases: RecordLease[]
+  receipts: Entry[]
+  removedLeases?: RemovedLease[]
+}
+export function visibleBook(book: Book, owner: boolean): Book {
+  if (owner) return book
+  const { revision, leases, receipts } = book
+  return { revision, leases, receipts: receipts.filter((r) => !r.voided) }
+}
 export type Person = { name: string; owner: boolean; guest: boolean }
 export const empty: Book = { revision: 0, leases: [], receipts: [] }
 export class Invalid extends Error {}
@@ -118,12 +133,11 @@ export function plan(l: Lease, paid = 0) {
 }
 export function summary(l: Lease, receipts: Entry[], now: string) {
   const history = receipts
-    .filter((r) => r.leaseId === l.id)
+    .filter((r) => r.leaseId === l.id && !r.voided)
     .sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at))
   let paid = 0,
     held = 0
   for (const p of history) {
-    if (p.voided) continue
     if (p.type === 'rent') paid += p.amount
     else held += p.type === 'deposit' ? p.amount : -p.amount
   }
@@ -142,14 +156,20 @@ export function terms(l: RecordLease): Lease {
 export function check(book: Book, a: Action) {
   const existing = (id: string) => book.leases.find((l) => l.id === id)
   const locate = (id: string) => book.receipts.find((r) => r.id === id)
+  // IDs in the recycle bin stay reserved so that a new lease can never overwrite them.
+  const removed = book.removedLeases ?? []
+  const usedReceipt = (id: string) =>
+    !!locate(id) || removed.some((x) => x.receipts.some((r) => r.id === id))
   if (a.op === 'new' || a.op === 'edit') {
     const l = a.lease
     if (a.op === 'new' ? !!existing(l.id) : !existing(l.id))
       throw new Invalid('租约已经变动，请刷新后重试')
     if (a.op === 'new') {
+      if (removed.some((x) => x.lease.id === l.id))
+        throw new Invalid('这份租约在回收站里，请重新创建。')
       const ids = new Set<string>()
       for (const r of a.paid) {
-        if (r.leaseId !== l.id || r.type === 'refund' || ids.has(r.id) || locate(r.id))
+        if (r.leaseId !== l.id || r.type === 'refund' || ids.has(r.id) || usedReceipt(r.id))
           throw new Invalid('请核对首次收款记录')
         ids.add(r.id)
       }
@@ -164,11 +184,16 @@ export function check(book: Book, a: Action) {
       old = locate(r.id)
     if (
       !existing(r.leaseId) ||
-      (a.op === 'collect' ? !!old : !old || old.voided || old.leaseId !== r.leaseId)
+      (a.op === 'collect' ? usedReceipt(r.id) : !old || old.voided || old.leaseId !== r.leaseId)
     )
       throw new Invalid('收款记录已变动，请刷新后再试')
   } else if (a.op === 'void') {
-    if (!locate(a.id) || locate(a.id)?.voided) throw new Invalid('此记录已作废或不存在')
+    if (!locate(a.id) || locate(a.id)?.voided) throw new Invalid('此记录已删除或不存在')
+  } else if (a.op === 'restoreReceipt') {
+    if (!locate(a.id)?.voided) throw new Invalid('回收站中没有这笔记录，请刷新后重试。')
+  } else if (a.op === 'restoreLease') {
+    if (existing(a.id) || !removed.some((x) => x.lease.id === a.id))
+      throw new Invalid('回收站中没有这份租约，请刷新后重试。')
   } else if (!existing(a.id)) throw new Invalid('租约不存在')
   const entries = a.op === 'new' ? a.paid : 'receipt' in a ? [a.receipt] : []
   if (entries.some((r) => r.date > today()))
@@ -178,11 +203,16 @@ export function check(book: Book, a: Action) {
     const s = summary(l, result.receipts, today())
     if (s.remaining < 0) throw new Invalid('实收租金超过合同总额，请核对金额')
     if (s.held > l.deposit) throw new Invalid('押金超过约定金额，请核对租约或收款')
-    if (s.held < 0) throw new Invalid('可退押金不足，请核对押金记录')
+    if (s.held < 0)
+      throw new Invalid(
+        a.op === 'void'
+          ? '这笔押金已有退款。请先核对对应退款记录，再删除押金。'
+          : '可退押金不足，请核对押金记录'
+      )
     let balance = 0
     const byDay = new Map<string, number>()
     for (const p of s.history)
-      if (!p.voided && p.type !== 'rent')
+      if (p.type !== 'rent')
         byDay.set(p.date, (byDay.get(p.date) || 0) + (p.type === 'refund' ? -p.amount : p.amount))
     for (const d of [...byDay.keys()].sort()) {
       balance += byDay.get(d)!
@@ -204,17 +234,45 @@ export function reduce(b: Book, a: Action, author: string, at: string): Book {
     case 'archive':
       out.leases = b.leases.map((l) => (l.id === a.id ? { ...l, archived: a.archived } : l))
       break
+    case 'deleteLease': {
+      const lease = b.leases.find((l) => l.id === a.id)
+      if (!lease) throw new Invalid('租约不存在')
+      const receipts = b.receipts.filter((r) => r.leaseId === a.id)
+      out.removedLeases = [{ lease, receipts, at, by: author }, ...(b.removedLeases ?? [])]
+      out.leases = b.leases.filter((l) => l.id !== a.id)
+      out.receipts = b.receipts.filter((r) => r.leaseId !== a.id)
+      break
+    }
+    case 'restoreLease': {
+      const removed = b.removedLeases?.find((x) => x.lease.id === a.id)
+      if (!removed) throw new Invalid('找不到已删除的租约')
+      out.removedLeases = b.removedLeases!.filter((x) => x.lease.id !== a.id)
+      out.leases = [removed.lease, ...b.leases]
+      out.receipts = [...removed.receipts, ...b.receipts]
+      break
+    }
     case 'collect':
       out.receipts = [entry(a.receipt), ...b.receipts]
       break
     case 'correct':
       out.receipts = b.receipts.map((r) =>
-        r.id === a.receipt.id ? { ...r, ...a.receipt, updatedBy: author, updatedAt: at } : r
+        r.id === a.receipt.id
+          ? { ...r, ...a.receipt, restored: false, updatedBy: author, updatedAt: at }
+          : r
       )
       break
     case 'void':
+    case 'restoreReceipt':
       out.receipts = b.receipts.map((r) =>
-        r.id === a.id ? { ...r, voided: true, updatedAt: at, updatedBy: author } : r
+        r.id === a.id
+          ? {
+              ...r,
+              voided: a.op === 'void',
+              restored: a.op === 'restoreReceipt',
+              updatedAt: at,
+              updatedBy: author,
+            }
+          : r
       )
       break
   }

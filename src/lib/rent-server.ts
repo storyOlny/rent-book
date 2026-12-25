@@ -4,6 +4,7 @@ import {
   reduce,
   Invalid,
   requestData,
+  visibleBook,
   type Action,
   type Member,
   type View,
@@ -86,7 +87,7 @@ async function view(db: any, who: Session, book?: Book): Promise<View> {
       ).results
     : []
   return {
-    book: book ?? (await readBook(db)),
+    book: visibleBook(book ?? (await readBook(db)), who.owner),
     person: { name: who.name, owner: who.owner, guest: !who.owner },
     members,
   }
@@ -204,7 +205,7 @@ export async function handle(ctx: Context, req: Request) {
     if (!who) return denied()
     if (a.task !== 'mutate') return await admin(db, who, a)
     if (!who.owner && !['collect', 'correct', 'void'].includes(a.action.op))
-      return failure('仅房东可更改租约。', 403)
+      return failure('只有房东可以管理租约和恢复记录。', 403)
     const book = await readBook(db)
     if (a.rev !== book.revision) return clash()
     check(book, a.action)

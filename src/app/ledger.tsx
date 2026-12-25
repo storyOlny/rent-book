@@ -2,6 +2,7 @@ import { useState, useEffect, type ReactNode } from 'react'
 import {
   ArrowRight,
   Archive,
+  Trash2,
   BookOpenCheck,
   CalendarDays,
   CalendarClock,
@@ -41,6 +42,7 @@ import {
   type Action,
 } from '@/lib/rent'
 import { Sheet, LeaseForm, PaymentForm } from './forms'
+import { DeleteConfirm, RecycleBin, recycleCount } from './trash'
 import { Backups } from './manage'
 import Members, { type Run } from './members'
 import Neighborhood from './neighborhood'
@@ -55,7 +57,16 @@ type Props = {
   demo: boolean
   refresh: () => void
 }
-type Panel = 'members' | 'choose' | 'new' | 'edit' | 'pay' | 'correct' | 'archive'
+type Panel =
+  | 'members'
+  | 'choose'
+  | 'new'
+  | 'edit'
+  | 'pay'
+  | 'correct'
+  | 'archive'
+  | 'deleteLease'
+  | 'bin'
 type Modal = { type: Panel; rev: number; current?: Entry; lease?: RecordLease }
 type Totals = ReturnType<typeof summary>
 export default function Ledger({
@@ -88,20 +99,31 @@ export default function Ledger({
     const t = window.setTimeout(() => setToast(''), 3000)
     return () => clearTimeout(t)
   }, [toast])
-  async function save(a: Action) {
+  async function save(a: Action, again = false) {
     if (modal?.rev !== book.revision) throw new Error('账本有新记录，请关闭后核对再提交。')
     const result = await run({ task: 'mutate', action: a, rev: modal.rev })
     if (a.op === 'new') setActive(a.lease.id)
     if (a.op === 'archive')
       setActive(a.archived ? (result.book.leases.find((x) => !x.archived)?.id ?? a.id) : a.id)
-    setModal(null)
+    if (a.op === 'deleteLease') setActive('')
+    if (a.op === 'restoreLease') setActive(a.id)
+    if (a.op === 'restoreReceipt')
+      setActive(result.book.receipts.find((r) => r.id === a.id)?.leaseId ?? '')
+    setError('')
+    if (again && a.op === 'deleteLease') setModal({ type: 'new', rev: result.book.revision })
+    else if (again && a.op === 'void')
+      setModal({ type: 'pay', rev: result.book.revision, lease: modal.lease })
+    else setModal(null)
     setToast(
       {
         new: '租约已建立',
         edit: '租约已更新',
         collect: '已记入收支明细',
         correct: '记录已更正',
-        void: '该笔记录已作废',
+        void: '记录已移入回收站',
+        restoreReceipt: '收支记录已恢复',
+        deleteLease: '租约已移入回收站',
+        restoreLease: '租约和收支已恢复',
         archive: a.op === 'archive' && a.archived ? '已移入历史租约' : '已恢复租约',
       }[a.op]
     )
@@ -113,9 +135,12 @@ export default function Ledger({
     correct: '更正记录',
     choose: '我的租约',
     members: person.owner ? '共同记账' : '我的账号',
+    deleteLease: '删除租约',
+    bin: '回收站',
     archive: l?.archived ? '恢复租约' : '归档租约',
   }
   const permitted = person.owner
+  const binCount = permitted ? recycleCount(book) : 0
   return (
     <>
       {demo && (
@@ -179,7 +204,7 @@ export default function Ledger({
                   <House size={16} />
                   我的房源
                 </span>
-                <h1>{permitted ? '记下第一份租约' : '等房东添加租约'}</h1>
+                <h1>{permitted ? (binCount ? '暂无租约' : '记下第一份租约') : '等房东添加租约'}</h1>
                 <p>
                   {permitted
                     ? '填好租期和月租，自动排出每期应收日期。已经收到的钱也能一起补记。'
@@ -207,7 +232,9 @@ export default function Ledger({
                 每次到账后更新余款，押金单独记。
               </Tip>
               <Tip icon={<Users />} title="共同记账">
-                {permitted ? '生成专属邀请码，和家人共用一本账。' : '每笔都能看到谁记的、什么时候到账。'}
+                {permitted
+                  ? '生成专属邀请码，和家人共用一本账。'
+                  : '每笔都能看到谁记的、什么时候到账。'}
               </Tip>
             </div>
           </div>
@@ -348,6 +375,9 @@ export default function Ledger({
                   {l.note && <p className="notes">{l.note}</p>}
                   {permitted && (
                     <div className="leaseActions spread">
+                      <button className="link red" onClick={() => open('deleteLease')}>
+                        <Trash2 size={15} /> 删除租约
+                      </button>
                       <button className="link muted" onClick={() => open('archive')}>
                         <Archive size={15} />
                         {l.archived ? '恢复租约' : '归档租约'}
@@ -367,6 +397,18 @@ export default function Ledger({
             </div>
           </>
         )}
+        <div className="ledgerTools">
+          {permitted && (
+            <button className="link" onClick={() => open('bin')}>
+              <Trash2 size={16} /> 回收站{binCount > 0 && '（' + binCount + '）'}
+            </button>
+          )}
+          {!demo && (
+            <button className="link muted" onClick={() => window.location.reload()}>
+              <RefreshCw size={14} /> 阿里云版 · 重新加载
+            </button>
+          )}
+        </div>
       </main>
       {toast && (
         <div className="toast" role="status">
@@ -376,6 +418,7 @@ export default function Ledger({
       )}
       {modal && (
         <Sheet
+          key={modal.type}
           title={titles[modal.type]}
           sub={
             ['pay', 'correct'].includes(modal.type)
@@ -385,6 +428,16 @@ export default function Ledger({
           close={close}
           saving={saving}
         >
+          {permitted && modal.type === 'deleteLease' && modal.lease && (
+            <DeleteConfirm
+              lease={modal.lease}
+              receipts={book.receipts}
+              save={save}
+              busy={saving}
+              cancel={close}
+            />
+          )}
+          {permitted && modal.type === 'bin' && <RecycleBin book={book} save={save} busy={saving} />}
           {modal.type === 'members' && <Members {...{ view, run, saving }} />}
           {(modal.type === 'edit' || modal.type === 'new') && (
             <LeaseForm
@@ -394,7 +447,13 @@ export default function Ledger({
             />
           )}
           {modal.lease && (modal.type === 'pay' || modal.type === 'correct') && (
-            <PaymentForm l={modal.lease} book={book} current={modal.current} save={save} busy={saving} />
+            <PaymentForm
+              l={modal.lease}
+              book={book}
+              current={modal.current}
+              save={save}
+              busy={saving}
+            />
           )}
           {modal.type === 'choose' && (
             <div className="formBody">
@@ -414,7 +473,8 @@ export default function Ledger({
                         {x.home} · {x.tenant}
                       </b>
                       <small>
-                        {pretty(x.start)} 起 · {x.months} 个月{x.archived ? ' · 已归档' : ''}
+                        {pretty(x.start)} 起 · {x.months} 个月 · 月租 {currency(x.monthly)}
+                        {x.archived ? ' · 已归档' : ''}
                       </small>
                     </div>
                     {x.id === l.id ? <Check size={18} /> : <ChevronRight size={18} />}
@@ -538,21 +598,13 @@ function HistoryList({ s, edit }: { s: Totals; edit: (r: Entry) => void }) {
   return (
     <>
       {(all ? s.history : s.history.slice(0, 6)).map((r) => (
-        <button
-          key={r.id}
-          disabled={r.voided}
-          className={'record ' + (r.voided ? 'voided' : '')}
-          onClick={() => edit(r)}
-        >
+        <button key={r.id} className="record" onClick={() => edit(r)}>
           <span className={'circle ' + (r.type === 'rent' ? '' : 'depositIcon')}>
             {r.type === 'rent' ? <Wallet size={17} /> : <ShieldCheck size={17} />}
           </span>
           <span className="recordText">
             <span className="spread">
-              <b>
-                {kinds[r.type]}
-                {r.voided ? ' · 已作废' : ''}
-              </b>
+              <b>{kinds[r.type]}</b>
               <strong>
                 {r.type === 'refund' ? '−' : '+'}
                 {currency(r.amount)}
@@ -566,11 +618,11 @@ function HistoryList({ s, edit }: { s: Totals; edit: (r: Entry) => void }) {
               <small>
                 {r.updatedBy} 于{' '}
                 {pretty(new Date(Date.parse(r.updatedAt!) + 28800000).toISOString().slice(0, 10))}{' '}
-                {r.voided ? '作废' : '更正'}
+                {r.restored ? '恢复' : '更正'}
               </small>
             )}
           </span>
-          {!r.voided && <ChevronRight size={15} />}
+          <ChevronRight size={15} />
         </button>
       ))}
       {s.history.length > 6 && (

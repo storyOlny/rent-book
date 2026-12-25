@@ -58,7 +58,7 @@ export default function Members({ view, run, saving }: { view: View; run: Run; s
       {person.owner ? (
         <>
           <p className="help">
-            受邀成员可查看全部租约、登记和更正收款、作废记录。只有你能管理成员和修改租约。
+            受邀成员可查看租约，登记、更正和删除收支。只有房东能管理租约和成员、恢复已删除的内容。
           </p>
           <form
             className="invite"
@@ -180,7 +180,7 @@ export default function Members({ view, run, saving }: { view: View; run: Run; s
       ) : (
         <>
           <p className="help">
-            你可以查看租约、登记和更正收款。换设备或退出后，请让房东在你的成员记录下生成新设备码，并用现在的昵称加入。
+            你可以查看租约，登记、更正和删除收支。误删后请联系房东恢复。换设备或退出后，请让房东在你的成员记录下生成新设备码，并用现在的昵称加入。
           </p>
           {confirm === 'leave' ? (
             <div className="warning">

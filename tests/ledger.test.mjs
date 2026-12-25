@@ -157,3 +157,82 @@ test('只接受本地地址或 HTTPS 域名', () => {
   assert.throws(() => config('/tmp', 'http://mydomain.invalid'))
   assert.throws(() => config('/tmp', 'https://mydomain.invalid/user'))
 })
+test('回收站支持同名重建，隔离删除数据，拒绝越权、重复恢复和旧版本操作', async (t) => {
+  const dir = tmp()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cfg = config(dir, origin)
+  await init(cfg, pass)
+  let app = application(cfg)
+  t.after(() => app.close())
+  let send = harness(app)
+  const [, owner] = await send('/api/owner', { password: pass })
+  const [inv] = await send('/api/book', { task: 'invite', label: '共同登记' }, owner)
+  const [, member] = await send('/api/book', { task: 'join', nickname: '测试用户', code: inv.code })
+  const lease = sample()
+  const rent = {
+    id: uid(),
+    leaseId: lease.id,
+    amount: 1500000,
+    date: lease.start,
+    method: '转账',
+    type: 'rent',
+    note: '原租金',
+  }
+  const deposit = { ...rent, id: uid(), type: 'deposit', amount: lease.deposit, note: '首笔押金' }
+  const refund = { ...deposit, id: uid(), type: 'refund', amount: 80000, note: '退还部分押金' }
+  const del = { op: 'deleteLease', id: lease.id }
+  const undo = { op: 'restoreLease', id: lease.id }
+  const unvoid = { op: 'restoreReceipt', id: rent.id }
+  const change = async (rev, action, status = 200, token = owner) =>
+    (await send('/api/book', post(rev, action), token, status))[0].book
+  await change(0, { op: 'new', lease, paid: [rent, deposit] })
+  await change(1, { op: 'collect', receipt: refund })
+  await change(2, { op: 'void', id: deposit.id }, 400)
+  await change(2, del, 403, member)
+  const hidden = await change(2, { op: 'void', id: rent.id }, 200, member)
+  assert.equal(hidden.receipts.length, 2)
+  assert(!JSON.stringify(hidden).includes('原租金'))
+  await change(3, unvoid, 403, member)
+  await change(2, del, 409)
+  const deleted = await change(3, del)
+  assert.equal(deleted.leases.length, 0)
+  assert.equal(deleted.receipts.length, 0)
+  assert.equal(deleted.removedLeases[0].receipts.length, 3)
+  const [guest] = await send('/api/book', null, member)
+  assert.deepEqual(guest.book, { revision: 4, leases: [], receipts: [] })
+  await change(4, undo, 403, member)
+  await change(4, del, 400)
+  await change(4, unvoid, 400)
+  await change(4, { op: 'collect', receipt: { ...rent, id: uid() } }, 400)
+  await change(4, { op: 'new', lease, paid: [] }, 400)
+  const next = { ...lease, id: uid() }
+  await change(4, { op: 'new', lease: next, paid: [{ ...rent, leaseId: next.id }] }, 400)
+  await change(4, { op: 'new', lease: next, paid: [] })
+  app.close()
+  app = application(cfg)
+  send = harness(app)
+  const restored = await change(5, undo)
+  assert.equal(restored.leases.length, 2)
+  assert.equal(restored.removedLeases.length, 0)
+  assert(restored.receipts.every((r) => r.leaseId === lease.id))
+  assert(restored.receipts.find((r) => r.id === rent.id).voided)
+  await change(6, undo, 400)
+  const paid = { ...rent, id: uid(), amount: lease.monthly * lease.months }
+  await change(6, { op: 'collect', receipt: paid })
+  await change(7, unvoid, 400)
+  await change(7, { op: 'void', id: paid.id })
+  const recovered = await change(8, unvoid)
+  assert.equal(recovered.receipts.find((r) => r.id === rent.id).voided, false)
+  await change(9, unvoid, 400)
+  const [journal] = await send('/api/manage', { task: 'export' }, owner)
+  const file = join(dir, 'journal.json')
+  writeFileSync(file, JSON.stringify(journal))
+  const cfgCopy = config(join(dir, 'copy'), origin)
+  await init(cfgCopy, pass)
+  await importList(cfgCopy, file)
+  const copy = application(cfgCopy)
+  t.after(() => copy.close())
+  const load = harness(copy)
+  const [, ticket] = await load('/api/owner', { password: pass })
+  assert.deepEqual((await load('/api/book', null, ticket))[0].book, recovered)
+})

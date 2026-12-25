@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState, type ReactNode, type FormEvent } from 'react'
-import { X, ChevronDown, ChevronRight, Check, Info, TriangleAlert, Mic } from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Check, Info, Trash2, Mic } from 'lucide-react'
+import { DeleteConfirm } from './trash'
 import { VoiceEntry } from './voice'
 import type { PaymentDraft } from '@/lib/spoken-payment'
 import {
@@ -21,7 +22,7 @@ import {
   type RecordLease,
   type Book,
 } from '@/lib/rent'
-export type Save = (a: Action) => Promise<void>
+export type Save = (a: Action, again?: boolean) => Promise<void>
 export function Sheet({
   title,
   close,
@@ -444,7 +445,8 @@ export function PaymentForm({
 }) {
   const s = summary(l, book.receipts, today())
   const [type, setType] = useState<Receipt['type']>(
-    current?.type ?? (s.remaining ? 'rent' : s.held < l.deposit ? 'deposit' : s.held ? 'refund' : 'rent')
+    current?.type ??
+      (s.remaining ? 'rent' : s.held < l.deposit ? 'deposit' : s.held ? 'refund' : 'rent')
   )
   const [amount, setAmount] = useState(current ? price(current.amount) : ''),
     [date, setDate] = useState(current?.date ?? today())
@@ -501,10 +503,20 @@ export function PaymentForm({
       setError((e as Error).message)
     }
   }
-  if (!current && speaking) {
+  if (current && confirm) {
     return (
-      <VoiceEntry lease={l} book={book} type={type} back={() => setSpeaking(false)} fill={fill} />
+      <DeleteConfirm
+        lease={l}
+        receipts={book.receipts}
+        entry={current}
+        save={save}
+        busy={busy}
+        cancel={() => setConfirm(false)}
+      />
     )
+  }
+  if (!current && speaking) {
+    return <VoiceEntry lease={l} book={book} type={type} back={() => setSpeaking(false)} fill={fill} />
   }
   return (
     <form onSubmit={submit}>
@@ -594,48 +606,22 @@ export function PaymentForm({
             onChange={(e) => setNote(e.target.value)}
           />
         </label>
-        {current &&
-          (confirm ? (
-            <div className="warning">
-              <b>
-                <TriangleAlert size={16} /> 确认作废这笔 {currency(current.amount)} 的记录？
-              </b>
-              <p>作废后保留原记录，金额不再计入账本。</p>
-              <div className="spread">
-                <button type="button" className="link" onClick={() => setConfirm(false)}>
-                  取消
-                </button>
-                <button
-                  className="link red"
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    try {
-                      await save({ op: 'void', id: current.id })
-                    } catch (e) {
-                      setError((e as Error).message)
-                    }
-                  }}
-                >
-                  确认作废
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button className="link red" type="button" onClick={() => setConfirm(true)}>
-              作废这笔记录
-            </button>
-          ))}
+        {current && (
+          <button
+            type="button"
+            className="link red deleteRecord"
+            disabled={busy}
+            onClick={() => setConfirm(true)}
+          >
+            <Trash2 size={16} /> 删除这笔记录
+          </button>
+        )}
       </div>
-      {!confirm ? (
-        <Bottom
-          error={error}
-          busy={busy}
-          label={current ? '保存更正' : type === 'refund' ? '登记退款' : '确认收款'}
-        />
-      ) : (
-        error && <p className="alert">{error}</p>
-      )}
+      <Bottom
+        error={error}
+        busy={busy}
+        label={current ? '保存更正' : type === 'refund' ? '登记退款' : '确认收款'}
+      />
     </form>
   )
 }
