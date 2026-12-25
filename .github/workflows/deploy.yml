@@ -1,0 +1,75 @@
+name: 部署收租手记
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rent-book-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'storyOlny/rent-book' && github.ref == 'refs/heads/master' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: 触发服务器同步并核对正在运行的版本
+        shell: bash
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_HOST_KEY: ${{ secrets.SERVER_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          fail() { echo "::error::$1"; exit 1; }
+          if [[ -z "$SERVER_HOST_KEY" || -z "$SERVER_HOST" || -z "$SERVER_SSH_KEY" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo '::notice::尚未配齐部署凭据，本次没有连接服务器。'
+              echo '未部署。请按 SSH.md 完成首次配置，再手动运行。' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            fail '请检查 SERVER_HOST、SERVER_HOST_KEY 和 SERVER_SSH_KEY。'
+          fi
+          host=$SERVER_HOST
+          port=${SERVER_PORT:-22}
+          [[ "${SERVER_USER:-rentdeploy}" == rentdeploy ]] || fail '部署账号须为 rentdeploy。'
+          [[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || fail '请填写公网 IPv4 地址或主机名。'
+          [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || fail 'SSH 端口无效。'
+          pin=${SERVER_HOST_KEY//$'\r'/}
+          pin=${pin%$'\n'}
+          [[ "$pin" =~ ^ssh-ed25519[[:blank:]][A-Za-z0-9+/]{68}$ ]] || fail '请使用脚本输出的服务器主机公钥。'
+          work=$(mktemp -d "$RUNNER_TEMP/rent-ssh.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "${SERVER_SSH_KEY//$'\r'/}" > "$work/id"
+          printf 'rent-book-ecs %s\n' "$pin" > "$work/known_hosts"
+          unset SERVER_SSH_KEY SERVER_HOST_KEY SERVER_HOST SERVER_PORT SERVER_USER
+          ssh-keygen -y -P '' -f "$work/id" >/dev/null 2>&1 || fail '部署私钥无效或带口令。请检查多行格式。'
+          # Only send a fixed request. Never pass commit messages or branch names to a shell.
+          if ! result=$(ssh -F /dev/null -nT -i "$work/id" -p "$port" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o PasswordAuthentication=no \
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=rent-book-ecs \
+            -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$work/known_hosts" -o UpdateHostKeys=no \
+            -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            -l rentdeploy "$host" deploy 2>"$work/error"); then
+            if grep -qi 'host key verification failed\|identification has changed' "$work/error"; then
+              fail '主机身份校验失败。请在阿里云控制台核对服务器主机公钥。'
+            elif grep -qi 'permission denied' "$work/error"; then
+              fail 'SSH 认证失败。请核对部署账号和密钥配对。'
+            elif grep -Eqi 'connection (timed out|refused)|could not resolve|unreachable' "$work/error"; then
+              fail '连接失败。请核对地址、SSH 端口和访问规则。'
+            fi
+            fail '未确认部署成功。请在服务器上查看 rent-book-sync.service 日志。'
+          fi
+          [[ "$result" =~ ^[a-f0-9]{40}$ ]] || fail '未收到有效版本，请核对服务状态。'
+          if [[ "$result" != "$GITHUB_SHA" ]]; then
+            fail '当前运行的版本与本次提交不同。请核对 master 是否有更新的提交。'
+          fi
+          echo "健康检查通过。运行版本 $result" | tee -a "$GITHUB_STEP_SUMMARY"
