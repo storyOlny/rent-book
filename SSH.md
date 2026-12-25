@@ -39,7 +39,9 @@ bash "$dir/ops/setup-actions.sh"
 
 ## 第三步　填写 GitHub Secrets
 
-打开 [仓库的 Actions Secrets](https://github.com/storyOlny/rent-book/settings/secrets/actions)，逐一点击 **New repository secret**。如果对应名称已存在，使用编辑按钮更新。
+部署任务引用本仓库的 `prod` 环境。打开 [仓库的 Environments](https://github.com/storyOlny/rent-book/settings/environments)，选择 `prod`，在 **Environment secrets** 下逐一添加或更新。已有同名环境密钥时，无需在 Repository secrets 里重复创建。若环境设置了审批或分支限制，需满足这些条件后才能开始部署。
+
+环境密钥仅供引用该环境的任务使用。不同仓库中同名的环境相互独立。仓库密钥仍可作为后备，同名环境密钥优先。请仅给需要部署到这台服务器的仓库授权。
 
 | Name | Secret |
 | --- | --- |
@@ -59,7 +61,7 @@ Get-Content -Raw "$HOME/rent-book-actions" | Set-Clipboard
 
 ## 第四步　验证首次连接
 
-打开 [部署收租手记](https://github.com/storyOlny/rent-book/actions/workflows/deploy.yml)，点 **Run workflow**，选择 **master** 并运行。查看任务摘要，显示「健康检查通过」和对应的提交号时即完成验证。提示凭据缺失时，自动推送任务会跳过连接，手动任务会明确报错。
+打开 [部署收租手记](https://github.com/storyOlny/rent-book/actions/workflows/deploy.yml)，点 **Run workflow**，选择 **master** 并运行。查看任务摘要，显示「健康检查通过」和对应的提交号时即完成验证。缺少必填凭据时，自动推送与手动任务均会报错，摘要会列出缺少的配置项名称。
 
 之后每次推送到 `master` 都会触发 GitHub Actions，实际耗时包括任务排队、连接、构建、备份和检查。SSH 只发送固定的 `deploy` 指令。服务器自行下载当前 `master` 并构建，连续推送时以最新版本为准。原有定时检查作为备用。自动更新只替换应用程序，修改服务器系统脚本或定时器需要由管理员核对后更新。
 

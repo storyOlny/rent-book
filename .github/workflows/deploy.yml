@@ -13,6 +13,7 @@ concurrency:
 jobs:
   deploy:
     if: github.repository == 'storyOlny/rent-book' && github.ref == 'refs/heads/master' && !github.event.deleted
+    environment: prod
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -29,13 +30,15 @@ jobs:
           set +x
           umask 077
           fail() { echo "::error::$1"; exit 1; }
-          if [[ -z "$SERVER_HOST_KEY" || -z "$SERVER_HOST" || -z "$SERVER_SSH_KEY" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              echo '::notice::尚未配齐部署凭据，本次没有连接服务器。'
-              echo '未部署。请按 SSH.md 完成首次配置，再手动运行。' >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+          missing=()
+          for field in SERVER_HOST SERVER_HOST_KEY SERVER_SSH_KEY; do
+            if [[ -z "${!field}" ]]; then
+              missing+=("$field")
             fi
-            fail '请检查 SERVER_HOST、SERVER_HOST_KEY 和 SERVER_SSH_KEY。'
+          done
+          if (( ${#missing[@]} )); then
+            echo "未部署。请检查 prod 环境中缺少的配置项 ${missing[*]}。" >> "$GITHUB_STEP_SUMMARY"
+            fail "未连接服务器。prod 环境缺少 ${missing[*]}。"
           fi
           host=$SERVER_HOST
           port=${SERVER_PORT:-22}
