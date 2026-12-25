@@ -142,11 +142,27 @@ fi
 
 if [[ ! -e "$data/ledger.sqlite" && ! -e "$data/owner.json" && -z "$previous" && "$mode" == --first ]]; then
   [[ -t 0 ]] || die "首次安装需要交互终端，请登录服务器后操作。"
-  IFS= read -rs -p '设置房东密码（16–128 位，不回显）  ' password
-  echo
-  IFS= read -rs -p '再次输入房东密码  ' confirmation
-  echo
-  [[ "$password" == "$confirmation" ]] || die "两次密码不一致，请重新运行安装。"
+  echo '请为《收租手记》设置独立的网页登录密码。输入时不会显示字符，按 Ctrl+C 可取消。'
+  while true; do
+    unset password confirmation
+    IFS= read -rs -p '设置房东密码（16–128 位）  ' password || die '已取消设置，尚未创建账本。'
+    echo
+    # Match the server's JS string length even for non-ASCII input and non-UTF-8 locales.
+    # Only the length is returned. The password stays out of argv and the logs.
+    size=$(printf '%s' "$password" | app -p 'require("node:fs").readFileSync(0, "utf8").length')
+    if (( size < 16 )); then
+      echo '密码太短，请输入至少 16 位。可以直接重试。' >&2
+      continue
+    fi
+    if (( size > 128 )); then
+      echo '密码太长，请输入不超过 128 位。可以直接重试。' >&2
+      continue
+    fi
+    IFS= read -rs -p '再次输入房东密码  ' confirmation || die '已取消设置，尚未创建账本。'
+    echo
+    [[ "$password" == "$confirmation" ]] && break
+    echo '两次输入不一致，请重新输入两遍。' >&2
+  done
   printf '%s\n' "$password" | app "$release/rent.mjs" init
   unset password confirmation
 else

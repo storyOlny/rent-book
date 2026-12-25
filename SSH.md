@@ -26,12 +26,13 @@ bash "$dir/ops/setup-actions.sh"
 看到「请粘贴电脑上 rent-book-actions.pub」后，回到电脑 PowerShell 复制公钥。
 
 ```powershell
-Get-Content -Raw "$HOME/rent-book-actions.pub" | Set-Clipboard
+(Get-Content -Raw "$HOME/rent-book-actions.pub").Trim() | Set-Clipboard
 ```
 
 切回 ECS，粘贴并按回车。终端不会显示输入。这里粘贴的是以 `ssh-ed25519` 开头的一行公钥。
 
 - 如已安装旧版服务，脚本保留现有账本。尚未安装时，脚本会执行首次安装并要求设置 16 至 128 位的网页房东密码。该密码与 ECS 登录及 GitHub 无关。
+- 房东密码输入时没有星号。出现长度提示时直接重输，两次输入需完全一致。旧版若在校验密码时退出，重新执行本节的安装命令，继续使用原来的 `.pub` 公钥，无需删除文件或重建密钥。
 - 脚本会在 ECS 建立专用账号和单条 sudo 规则。该账号只能触发 `rent-book-sync.service` 并返回健康检查中的版本号，不能使用这把密钥进入交互终端或转发端口。
 - 脚本最后显示另一行以 `ssh-ed25519` 开头的值，它是服务器的主机公钥。请从可信的 ECS 控制台复制该行作为 `SERVER_HOST_KEY`，与电脑生成的部署公钥分开。
 - 如果 ECS 无法从 GitHub 下载项目，可在电脑下载 [项目 ZIP](https://github.com/storyOlny/rent-book/archive/refs/heads/master.zip)，将解压后的完整目录传到 ECS，在该目录执行 `bash ops/setup-actions.sh`。首次从源码安装和后续更新仍需要 ECS 能访问 GitHub 和 npm。网络受限时可先用预编译包安装应用。

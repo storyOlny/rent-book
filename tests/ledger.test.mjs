@@ -50,6 +50,18 @@ function harness(app) {
     return [data, res.headers.get('set-cookie')?.split(';')[0]]
   }
 }
+test('首次密码校验失败不落盘，重试可在同一目录完成初始化', async (t) => {
+  const dir = tmp()
+  t.after(() => rmSync(dir, { force: true, recursive: true }))
+  const cfg = config(dir, origin)
+  for (const n of [0, 15, 129]) {
+    await assert.rejects(() => init(cfg, randomBytes(65).toString('hex').slice(0, n)), /16 到 128/)
+    assert.deepEqual(readdirSync(dir), [])
+  }
+  await init(cfg, randomBytes(8).toString('hex'))
+  assert.ok(existsSync(cfg.secrets) && existsSync(cfg.file))
+  await assert.rejects(() => init(cfg, pass), /拒绝覆盖/)
+})
 test('发布前校验、权限、重开数据库、备份和恢复', async (t) => {
   const dir = tmp(),
     cfg = config(dir, origin)
