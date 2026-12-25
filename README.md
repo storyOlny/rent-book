@@ -11,6 +11,10 @@
 
 ## 在阿里云 ECS 上运行
 
+**推送即部署**　按 [SSH 首次配置指南](SSH.md) 安装受限账号并配置 GitHub Secrets。每次推送到 `master` 后自动触发，也可在 [Actions](https://github.com/storyOlny/rent-book/actions/workflows/deploy.yml) 手动运行。首次配置脚本已包含应用安装，无需重复执行下方命令。
+
+### 仅使用服务器定时检查
+
 适用于使用 systemd 的 Alibaba Cloud Linux 3，支持 x86_64 和 arm64。先看 [部署与恢复说明](DEPLOY.md)。首次安装需要在服务器终端设置房东密码。
 
 ```bash
@@ -19,7 +23,7 @@ cd rent-book
 sudo bash ops/install.sh
 ```
 
-初始服务仅监听 `127.0.0.1:8787`。域名和 HTTPS 就绪后再配置反向代理。无需开通数据库端口，也无需将服务器密钥放进 GitHub。
+初始服务仅监听 `127.0.0.1:8787`。域名和 HTTPS 就绪后再配置反向代理。无需开通数据库端口。仅使用定时检查时无需 GitHub 部署凭据。
 
 安装后，服务器约每两分钟检查 `master`。发现新提交时先构建和测试，备份原账本，再切换版本。启动检查失败时尝试恢复上一版程序。只有能向该分支写入代码的人才应该拥有发布权限。
 
