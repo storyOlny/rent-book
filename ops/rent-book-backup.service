@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up the Rent Book database and verify the snapshot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=rentapp
+Group=rentapp
+WorkingDirectory=/var/lib/rent-book
+EnvironmentFile=/etc/rent-book/settings.env
+ExecStart=/opt/rent-book/node/bin/node /opt/rent-book/current/rent.mjs backup daily
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rent-book
+UMask=0077

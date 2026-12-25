@@ -1628,3 +1628,6 @@ details[open] summary svg {
   margin: 0 8px;
   display: inline-block;
 }
+.identity input[hidden] {
+  display: none;
+}

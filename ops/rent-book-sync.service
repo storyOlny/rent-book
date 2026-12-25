@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the Rent Book release branch and deploy changes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/bin/bash /opt/rent-book/sync.sh
+TimeoutStartSec=15min
+PrivateTmp=true
+ProtectHome=true
