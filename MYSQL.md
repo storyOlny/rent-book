@@ -2,6 +2,31 @@
 
 默认仍使用 SQLite。更新程序、添加配置文件、执行建表脚本和迁移演练都不会切换线上账本。只有管理员执行正式迁移才会切换。以下说明针对已有 ECS 版，旧版 chatgpt.site 不会与它自动合并。
 
+## 只测连接，先不迁移
+
+在当前能通过外网地址直连 RDS 的电脑上运行即可。网站域名、备案和 Nginx 不参与这次连接。RDS 看到的是这台电脑的公网出口 IP。若原客户端经 SSH 隧道或代理连接，请确认测试程序的网络路径和白名单与之前一致。无需给 GitHub 或 ChatGPT 开白名单。
+
+在 RDS 实例的「数据安全性 → SSL」确认 SSL 覆盖要测试的连接地址。下载 CA 证书，解压取 PEM 文件。阿里云的[云端证书说明](https://help.aliyun.com/zh/rds/apsaradb-rds-for-mysql/configure-a-cloud-certificate-to-enable-ssl-encryption/)指出，云端证书一次只能保护一条链路，开关 SSL 会重启实例。若该地址没有启用 SSL，请先评估影响，勿直接更改生产实例或关闭客户端校验。
+
+从仓库构建时，在项目根目录用 Node.js 24.12 或更高的 24.x 版本执行以下命令。若已有单文件检查包，直接进入解压目录执行 `node check-mysql.mjs` 即可。
+
+```bash
+npm ci
+npm run build
+node dist/check-mysql.mjs
+```
+
+按提示输入 RDS 外网连接地址（仅主机名）、端口、已存在的数据库名、数据库账号、CA 文件路径和数据库密码。端口默认 3306，库名和账号默认 rent_book 和 rent_user，请按实际值填写。可用仅限该库的 SELECT 账号。密码不回显、不保存。请勿将密码放在命令行、前端或仓库中。交互模式强制验证证书和主机名。仅在默认信任库已包含所需 CA 时留空证书路径。
+
+- 出现「连接成功」和「SELECT 1 通过」表明当前机器上的项目驱动已登录目标库并执行查询。核对实际 MySQL 和 TLS 版本。
+- 表计数仅反映可见且使用 InnoDB 的预期表名。空库出现 0/5 也可以通过连接检查。5/5 不保证表结构或写入权限正确。
+- 检查不读取账本内容、不建表、不写入、不启动网站，也不会生成切换标记。遇到错误只分享「检查结果」下方的提示，避免截到上方的连接信息。
+- 之后可以把同一个检查文件放在与 RDS 内网互通的 ECS 上，用 `/opt/rent-book/node/bin/node check-mysql.mjs` 重测。使用 ECS 私网 IP 配置白名单，核对内网地址和匹配的 CA。电脑测试成功不能代替这一步。
+
+现有应用包也包含同一检查逻辑。构建后执行 `node dist/rent.mjs check-mysql --prompt` 可以临时输入参数。配置好下方的 mysql.env 后，使用 `node dist/rent.mjs check-mysql` 或 `node dist/check-mysql.mjs --config` 可直接复用该文件，路径默认是 `/var/lib/rent-book/mysql.env`，可通过 RENT_DATA 指定其所在目录。
+
+到这里就可以结束连接测试。下面的建表、演练和正式迁移仅在确定切库时使用。迁移演练会把真实流水发往目标库。
+
 ## 1. 准备空数据库
 
 在 RDS 中创建专用的空库 `rent_book`，字符集选 `utf8mb4`。允许应用服务器的私网 IP 访问数据库。在目标库用建表账号执行一次 [mysql-schema.sql](ops/mysql-schema.sql)。确认当前选中的数据库和表名，遇到已有同名表请停止核对。脚本不删除表。

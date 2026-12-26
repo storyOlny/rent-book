@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { application, config, init, backend, migrateMySQL, importList } from '../dist/rent.mjs'
 import { openLedger, integrity } from '../src/server/store.mjs'
 import { origin, uid, pass, sample, post, harness } from './fixtures.mjs'
@@ -44,10 +44,44 @@ test('未切换前只用 SQLite，缺少确认、凭据或迁移未完成时拒�
   await assert.rejects(() => application(cfg), { code: 'ENOENT' })
 })
 
+function runCheck(cfg, args = ['dist/rent.mjs', 'check-mysql']) {
+  return spawnSync(process.execPath, args, {
+    env: { RENT_DATA: cfg.root },
+    encoding: 'utf8',
+    timeout: 20000,
+  })
+}
+
+test('只读检查拒绝不安全的配置和非交互密码，不建立本地账本', (t) => {
+  const cfg = temporary(t)
+  const cred = join(cfg.root, 'mysql.env')
+  const secret = uid()
+  const text = [
+    'MYSQL_HOST=127.0.0.1',
+    'MYSQL_USER=demo',
+    'MYSQL_DATABASE=demo',
+    'MYSQL_PASSWORD=' + secret,
+  ].join('\n')
+  writeFileSync(cred, text, { mode: 0o600 })
+  for (const [args, reason] of [
+    [undefined, /勿填 IP/],
+    [['dist/check-mysql.mjs'], /交互式终端/],
+    [['dist/rent.mjs', 'check-mysql', '--password', secret], /命令行/],
+  ]) {
+    const result = runCheck(cfg, args)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, reason)
+    assert.ok(!(result.stdout + result.stderr).includes(secret))
+  }
+  chmodSync(cred, 0o644)
+  assert.match(runCheck(cfg).stderr, /0600/)
+  assert.deepEqual(readdirSync(cfg.root), ['mysql.env'])
+})
+
 // Never consume the production environment or an arbitrary network address.
 // Use a randomly named database on a throwaway local MySQL server only.
 const local = process.env.RENT_TEST_MYSQL === '1'
-async function fixture(t, cfg) {
+async function fixture(t, cfg, readOnly = false) {
   const { createConnection } = await import('mysql2/promise')
   const port = Number(process.env.RENT_TEST_MYSQL_PORT || 3306)
   const ca = process.env.RENT_TEST_MYSQL_CA
@@ -73,14 +107,10 @@ async function fixture(t, cfg) {
     }
   })
   await root.query('USE ' + name)
-  const ddl = readFileSync(new URL('../ops/mysql-schema.sql', import.meta.url), 'utf8')
-  for (const q of ddl
-    .split(';')
-    .map((s) => s.trim())
-    .filter(Boolean))
-    await root.query(q)
+  if (!readOnly) await installTables(root)
   await root.query("CREATE USER '" + name + "'@'localhost' IDENTIFIED BY ?", [password])
-  await root.query('GRANT SELECT,INSERT,UPDATE,DELETE ON ' + name + ".* TO '" + name + "'@'localhost'")
+  const permissions = readOnly ? 'SELECT' : 'SELECT,INSERT,UPDATE,DELETE'
+  await root.query('GRANT ' + permissions + ' ON ' + name + ".* TO '" + name + "'@'localhost'")
   const env = [
     'MYSQL_HOST=localhost',
     'MYSQL_PORT=' + port,
@@ -92,6 +122,53 @@ async function fixture(t, cfg) {
   writeFileSync(join(cfg.root, 'mysql.env'), env, { mode: 0o600 })
   return root
 }
+
+async function installTables(root) {
+  const ddl = readFileSync(new URL('../ops/mysql-schema.sql', import.meta.url), 'utf8')
+  for (const q of ddl
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean))
+    await root.query(q)
+}
+
+test(
+  '仅有 SELECT 权限也能验证连接，空库和已有表均不变，失败时不输出连接信息',
+  { skip: !local },
+  async (t) => {
+    const cfg = temporary(t)
+    const root = await fixture(t, cfg, true)
+    const path = join(cfg.root, 'mysql.env')
+    const env = readFileSync(path, 'utf8')
+    const user = env.match(/^MYSQL_USER=(.*)$/m)[1]
+    const secret = env.match(/^MYSQL_PASSWORD=(.*)$/m)[1]
+    const empty = runCheck(cfg)
+    assert.equal(empty.status, 0, empty.stderr)
+    assert.match(empty.stdout, /连接成功.*SELECT 1 通过/)
+    assert.match(empty.stdout, process.env.RENT_TEST_MYSQL_CA ? /TLSv1\.[23]/ : /未使用 TLS/)
+    assert.match(empty.stdout, /0\/5/)
+    assert.deepEqual((await root.query('SHOW TABLES'))[0], [])
+    await installTables(root)
+    await root.query("INSERT INTO owner_sessions VALUES ('test-only-session', 1)")
+    const existing = runCheck(cfg, ['dist/check-mysql.mjs', '--config'])
+    assert.equal(existing.status, 0, existing.stderr)
+    assert.match(existing.stdout, /5\/5/)
+    assert.deepEqual((await root.query('SELECT digest FROM owner_sessions'))[0], [
+      { digest: 'test-only-session' },
+    ])
+    writeFileSync(path, env.replace(secret, secret + 'x'))
+    const denied = runCheck(cfg)
+    assert.equal(denied.status, 1)
+    assert.match(denied.stderr, /登录被拒绝/)
+    for (const result of [empty, existing, denied]) {
+      for (const value of [user, secret, 'localhost', 'test-only-session', cfg.root]) {
+        assert.ok(!(result.stdout + result.stderr).includes(value))
+      }
+    }
+    assert.deepEqual(readdirSync(cfg.root), ['mysql.env'])
+    assert.equal(backend(cfg), 'sqlite')
+  }
+)
 
 test('MySQL 8.4 完整迁移、双端写入、撤销、恢复、备份及重新打开', { skip: !local }, async (t) => {
   const cfg = temporary(t)

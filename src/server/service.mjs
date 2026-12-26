@@ -13,6 +13,7 @@ import {
   existsSync,
 } from 'node:fs'
 import { openDatabase, audit, journal, backend, migrateMySQL } from './database.mjs'
+import { runCheck } from './mysql-check.mjs'
 export { migrateMySQL, backend }
 import { handle, replay } from './release'
 import { promisify } from 'node:util'
@@ -302,6 +303,7 @@ async function serve(cfg) {
 async function cli() {
   process.umask(0o077)
   const cmd = process.argv[2]
+  if (cmd === 'check-mysql') return runCheck(process.argv.slice(3))
   if (cmd === 'version') {
     console.log(version)
     return
@@ -329,7 +331,7 @@ async function cli() {
     }
   } else
     throw Error(
-      '需要命令 version, init, serve, inspect, import, password, storage, migrate-mysql 或 backup'
+      '需要命令 version, init, serve, inspect, import, password, storage, check-mysql, migrate-mysql 或 backup'
     )
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)

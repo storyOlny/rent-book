@@ -22,15 +22,21 @@ const b = await build({
 const assets = { '/favicon.svg': readFileSync('./src/public/favicon.svg', 'utf8') }
 for (const output of b.outputFiles)
   assets[output.path.endsWith('.js') ? '/app.js' : '/app.css'] = output.text
-const srv = await build({
+const nodeOptions = {
   ...options,
-  entryPoints: ['src/server/service.mjs'],
   format: 'esm',
   platform: 'node',
   target: 'node24',
+}
+const nodeRequire =
+  'import {createRequire as createNodeRequire} from "node:module";const require=createNodeRequire(import.meta.url);'
+const srv = await build({
+  ...nodeOptions,
+  entryPoints: ['src/server/service.mjs'],
   banner: {
     js:
-      'import {createRequire as createNodeRequire} from "node:module";const require=createNodeRequire(import.meta.url);const BUNDLE_ASSETS=' +
+      nodeRequire +
+      'const BUNDLE_ASSETS=' +
       JSON.stringify(assets) +
       ', RELEASE=' +
       JSON.stringify(version) +
@@ -39,4 +45,10 @@ const srv = await build({
 })
 mkdirSync('dist', { recursive: true })
 writeFileSync('dist/rent.mjs', srv.outputFiles[0].contents)
+const check = await build({
+  ...nodeOptions,
+  entryPoints: ['src/server/check-cli.mjs'],
+  banner: { js: nodeRequire },
+})
+writeFileSync('dist/check-mysql.mjs', check.outputFiles[0].contents)
 console.log('Built', version)

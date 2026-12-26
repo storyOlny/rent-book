@@ -1,61 +1,9 @@
-import { createPool } from 'mysql2/promise'
-import { readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { parseEnv } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { schema } from './schema.mjs'
 import { integrity, snapshot } from './store.mjs'
 import { replay } from './release'
-
-// Both the systemd units and the isolated release script use RENT_DATA.
-// Read the same restricted file even when the deploy script clears the environment.
-export function mysqlPool(root) {
-  const file = join(root, 'mysql.env')
-  if (statSync(file).mode & 0o077) throw Error('mysql.env 权限应为 0600')
-  const env = parseEnv(readFileSync(file, 'utf8'))
-  const { MYSQL_HOST: host, MYSQL_USER: user, MYSQL_PASSWORD: password, MYSQL_DATABASE: database } = env
-  const port = Number(env.MYSQL_PORT || 3306)
-  if (
-    !/^[a-z0-9][a-z0-9.-]*$/i.test(host || '') ||
-    !user ||
-    !password ||
-    !database ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535
-  )
-    throw Error('mysql.env 配置不完整或端口无效')
-  const tls = env.MYSQL_TLS || 'verify'
-  if (!['verify', 'private'].includes(tls) || (tls === 'private' && env.MYSQL_CA))
-    throw Error('请检查 MYSQL_TLS 和 MYSQL_CA')
-  if (tls === 'private' && !env.MYSQL_SERVER_PUBLIC_KEY)
-    throw Error('请启用 TLS 或提供经核实的 MySQL 服务器公钥文件')
-  const ssl =
-    tls === 'verify'
-      ? {
-          ...(env.MYSQL_CA ? { ca: readFileSync(env.MYSQL_CA) } : {}),
-          rejectUnauthorized: true,
-          verifyIdentity: true,
-          minVersion: 'TLSv1.2',
-        }
-      : undefined
-  return createPool({
-    host,
-    port,
-    database,
-    user,
-    password,
-    ssl,
-    ...(tls === 'private' ? { serverPublicKey: readFileSync(env.MYSQL_SERVER_PUBLIC_KEY) } : {}),
-    charset: 'utf8mb4',
-    supportBigNumbers: true,
-    multipleStatements: false,
-    connectionLimit: 5,
-    queueLimit: 30,
-    connectTimeout: 8000,
-    enableKeepAlive: true,
-  })
-}
+import { mysqlPool, tableStatus } from './mysql-connection.mjs'
+export { mysqlPool }
 
 export async function transaction(pool, fn, dryRun = false) {
   const c = await pool.getConnection()
@@ -102,13 +50,8 @@ export const tables = [
 }))
 
 export async function checkTables(pool) {
-  const [rows] = await pool.execute(
-    'SELECT TABLE_NAME AS n, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()'
-  )
-  for (const name of ['rent_meta', ...tables.map((t) => t.name)]) {
-    if (!rows.some((r) => r.n === name && r.engine === 'InnoDB'))
-      throw Error('需要空库中的 InnoDB 表，请先核对 ops/mysql-schema.sql')
-  }
+  const { found, total } = await tableStatus(pool)
+  if (found !== total) throw Error('需要空库中的 InnoDB 表，请先核对 ops/mysql-schema.sql')
 }
 async function verifyBook(c, bookId, lock = false) {
   const [[row]] = await c.execute(
