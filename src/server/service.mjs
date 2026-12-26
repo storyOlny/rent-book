@@ -12,7 +12,8 @@ import {
   statSync,
   existsSync,
 } from 'node:fs'
-import { openLedger, integrity, snapshot } from './store.mjs'
+import { openDatabase, audit, journal, backend, migrateMySQL } from './database.mjs'
+export { migrateMySQL, backend }
 import { handle, replay } from './release'
 import { promisify } from 'node:util'
 const digest = (s) => createHash('sha256').update(s).digest('hex')
@@ -89,24 +90,18 @@ export async function init(cfg, secret, reset = false) {
     throw Error('已经初始化，拒绝覆盖房东账号')
   const salt = randomBytes(32).toString('hex'),
     value = (await derive(secret, salt)).toString('hex')
-  const { sql } = openLedger(cfg.file, { create: !reset })
+  const db = await openDatabase(cfg, !reset)
   try {
-    sql.exec('DELETE FROM owner_sessions')
+    await db.prepare('DELETE FROM owner_sessions').run()
     writeFileSync(cfg.secrets + '.new', JSON.stringify({ salt, value }), { mode: 0o600 })
     renameSync(cfg.secrets + '.new', cfg.secrets)
     mkdirSync(cfg.backups, { recursive: true, mode: 0o700 })
   } finally {
-    sql.close()
+    await db.close()
   }
 }
-const journal = (sql) =>
-  sql.prepare('SELECT revision,author,recorded,change FROM rent_journal ORDER BY revision').all()
-function audit(sql) {
-  const basic = integrity(sql)
-  const book = replay(journal(sql))
-  return { ...basic, leases: book.leases.length, receipts: book.receipts.length }
-}
 function lastBackup(dir) {
+  if (!existsSync(dir)) return null
   const dates = readdirSync(dir)
     .filter((f) => f.endsWith('.sqlite'))
     .map((f) => statSync(join(dir, f)).mtimeMs)
@@ -116,35 +111,28 @@ export async function importList(cfg, file) {
   const input = JSON.parse(readFileSync(file, 'utf8'))
   const list = Array.isArray(input) ? input : input.events
   if (!Array.isArray(list) || !list.length) throw Error('请选择含完整流水的账本文件')
-  const book = replay(list)
-  const { sql } = openLedger(cfg.file)
+  replay(list)
+  const db = await openDatabase(cfg)
   try {
-    if (integrity(sql).events) throw Error('仅允许导入空账本')
-    await snapshot(sql, cfg.backups, 'import')
-    sql.exec('BEGIN IMMEDIATE')
-    try {
-      if (integrity(sql).events) throw Error('目标账本已有数据，拒绝覆盖')
-      const put = sql.prepare(
-        'INSERT INTO rent_journal(revision,account,author,recorded,change) VALUES(?,?,?,?,?)'
-      )
-      for (const row of list) put.run(row.revision, 'import', row.author, row.recorded, row.change)
-      const final = audit(sql)
-      if (final.rev !== book.revision) throw Error('核对失败')
-      sql.exec('COMMIT')
-      return final
-    } catch (err) {
-      sql.exec('ROLLBACK')
-      throw err
-    }
+    if ((await db.stats()).events) throw Error('仅允许导入空账本')
+    await db.backup('import')
+    await db.importRows(list)
+    return await audit(db)
   } finally {
-    sql.close()
+    await db.close()
   }
 }
-export function application(cfg) {
+export async function application(cfg) {
   const { salt, value } = JSON.parse(readFileSync(cfg.secrets, 'utf8'))
   if (!/^[a-f0-9]{64}$/.test(salt) || !/^[a-f0-9]{64}$/.test(value)) throw Error('登录配置异常')
-  const { sql, db } = openLedger(cfg.file)
-  audit(sql)
+  const storage = backend(cfg)
+  const db = await openDatabase(cfg)
+  try {
+    await audit(db)
+  } catch (error) {
+    await db.close()
+    throw error
+  }
   const index = page(process.env.ICP_NUMBER, process.env.POLICE_NUMBER)
   const attempts = new Map()
   let computing = false,
@@ -160,13 +148,14 @@ export function application(cfg) {
     }
     return ++bucket.count <= 12
   }
-  function state() {
-    return { version, revision: integrity(sql).rev, lastBackup: lastBackup(cfg.backups) }
+  async function state() {
+    const dir = storage === 'mysql' ? join(cfg.backups, 'mysql') : cfg.backups
+    return { version, storage, revision: (await db.stats()).rev, lastBackup: lastBackup(dir) }
   }
   async function route(req, client = 'test') {
     const path = new URL(req.url).pathname
     if (req.method === 'GET' && path === '/healthz') {
-      sql.prepare('SELECT revision FROM rent_journal ORDER BY revision DESC LIMIT 1').get()
+      await db.prepare('SELECT revision FROM rent_journal ORDER BY revision DESC LIMIT 1').first()
       return json({ ok: true, version })
     }
     if (req.method === 'GET' && path === '/')
@@ -199,7 +188,10 @@ export function application(cfg) {
     const k = getID(req)
     const owner =
       !!k &&
-      !!sql.prepare('SELECT 1 FROM owner_sessions WHERE digest=? AND expires>?').get(k, Date.now())
+      !!(await db
+        .prepare('SELECT 1 FROM owner_sessions WHERE digest=? AND expires>?')
+        .bind(k, Date.now())
+        .first())
     if (path === '/api/book') {
       if (!owner && req.method === 'POST') {
         const attempt = await req
@@ -212,12 +204,12 @@ export function application(cfg) {
       return handle({ db, authorizedOwner: owner }, req)
     }
     if (path === '/api/manage' && req.method === 'GET')
-      return owner ? json(state()) : fail('仅房东可操作。', 403)
+      return owner ? json(await state()) : fail('仅房东可操作。', 403)
     if (req.method !== 'POST') return fail('请求方法不支持', 405)
     const data = await req.json().catch(() => null)
     if (!data || typeof data !== 'object') return fail('数据不正确。')
     if (path === '/api/logout') {
-      if (k) sql.prepare('DELETE FROM owner_sessions WHERE digest=?').run(k)
+      if (k) await db.prepare('DELETE FROM owner_sessions WHERE digest=?').bind(k).run()
       return json({ ok: true }, 200, cookie())
     }
     if (path === '/api/owner') {
@@ -229,8 +221,12 @@ export function application(cfg) {
         if (!timingSafeEqual(await derive(pass, salt), Buffer.from(value, 'hex')))
           return fail('密码不正确。', 401)
         const id = randomBytes(32).toString('hex')
-        sql.prepare('DELETE FROM owner_sessions WHERE expires<? OR digest=?').run(Date.now(), k)
-        sql.prepare('INSERT INTO owner_sessions VALUES (?,?)').run(digest(id), Date.now() + days * 30)
+        await db.batch([
+          db.prepare('DELETE FROM owner_sessions WHERE expires<? OR digest=?').bind(Date.now(), k),
+          db
+            .prepare('INSERT INTO owner_sessions VALUES (?,?)')
+            .bind(digest(id), Date.now() + days * 30),
+        ])
         attempts.delete('login:' + client)
         return json({ ok: true }, 200, cookie(id))
       } finally {
@@ -239,23 +235,27 @@ export function application(cfg) {
     }
     if (!owner) return fail('仅房东可操作。', 403)
     if (data.task === 'export')
-      return json({ format: 'rent-journal/1', exported: new Date().toISOString(), events: journal(sql) })
+      return json({
+        format: 'rent-journal/1',
+        exported: new Date().toISOString(),
+        events: await journal(db),
+      })
     if (data.task === 'backup') {
       if (writing) return fail('正在备份，请稍候。', 409)
       writing = true
       try {
-        await snapshot(sql, cfg.backups, 'manual')
-        return json(state())
+        await db.backup('manual')
+        return json(await state())
       } finally {
         writing = false
       }
     }
     return fail('不支持这个操作。')
   }
-  return { route, close: () => sql.close() }
+  return { route, close: () => db.close() }
 }
 async function serve(cfg) {
-  const app = application(cfg)
+  const app = await application(cfg)
   const server = createServer({ requestTimeout: 15000, headersTimeout: 12000 }, async (req, res) => {
     const respond = async (r) => {
       res.statusCode = r.status
@@ -293,8 +293,8 @@ async function serve(cfg) {
   server.listen(8787, '127.0.0.1', () => console.log('Rent Book', version, 'ready on loopback'))
   for (const sig of ['SIGTERM', 'SIGINT'])
     process.once(sig, () =>
-      server.close(() => {
-        app.close()
+      server.close(async () => {
+        await app.close()
         process.exit(0)
       })
     )
@@ -317,18 +317,25 @@ async function cli() {
     console.log('房东密码已设置。')
   } else if (cmd === 'serve') await serve(cfg)
   else if (cmd === 'import') console.log(await importList(cfg, process.argv[3]))
+  else if (cmd === 'storage') console.log(backend(cfg))
+  else if (cmd === 'migrate-mysql') console.log(await migrateMySQL(cfg, process.argv[3]))
   else if (cmd === 'inspect' || cmd === 'backup') {
-    const { sql } = openLedger(cfg.file)
+    const db = await openDatabase(cfg)
     try {
-      console.log(audit(sql))
-      if (cmd === 'backup') console.log(await snapshot(sql, cfg.backups, process.argv[3] || 'daily'))
+      console.log({ storage: backend(cfg), ...(await audit(db)) })
+      if (cmd === 'backup') console.log(await db.backup(process.argv[3] || 'daily'))
     } finally {
-      sql.close()
+      await db.close()
     }
-  } else throw Error('需要命令 version, init, serve, inspect, import, password 或 backup')
+  } else
+    throw Error(
+      '需要命令 version, init, serve, inspect, import, password, storage, migrate-mysql 或 backup'
+    )
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
   cli().catch((e) => {
-    console.error('操作失败', e.name === 'ZodError' ? '流水数据校验失败' : e.message)
+    // Driver error text can contain connection details, SQL or tenant data.
+    const code = /^[A-Z0-9_]+$/.test(e.code || '') ? e.code : null
+    console.error('操作失败', code || (e.name === 'Error' ? e.message : '请检查配置和流水格式'))
     process.exitCode = 1
   })

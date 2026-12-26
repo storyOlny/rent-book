@@ -98,7 +98,12 @@ export function SignOut() {
     </div>
   )
 }
-type Info = { version: string; lastBackup: number | null; revision: number }
+type Info = {
+  storage?: 'mysql' | 'sqlite'
+  version: string
+  lastBackup: number | null
+  revision: number
+}
 function when(ms: number | null) {
   return ms
     ? new Intl.DateTimeFormat('zh-CN', {
@@ -176,7 +181,7 @@ export function Backups() {
             {info && (
               <>
                 <section className="forecast">
-                  <h3>最近本地备份</h3>
+                  <h3>{info.storage === 'mysql' ? 'MySQL' : 'SQLite'} · 最近本地备份</h3>
                   <p>{when(info.lastBackup)}</p>
                   <p>
                     当前账本版本 {info.revision} · 程序 {info.version.slice(0, 10)}
@@ -205,7 +210,9 @@ export function Backups() {
                 </div>
                 <p className="micro">
                   <ShieldCheck size={16} />
-                  本地备份和数据库在同一台服务器。建议定期检查异机备份。
+                  {info.storage === 'mysql'
+                    ? '账本存放在 MySQL，快照保存在应用服务器。请定期检查备份。'
+                    : '本地备份和数据库在同一台服务器。建议定期检查异机备份。'}
                 </p>
               </>
             )}

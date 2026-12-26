@@ -29,7 +29,12 @@ const srv = await build({
   platform: 'node',
   target: 'node24',
   banner: {
-    js: 'const BUNDLE_ASSETS=' + JSON.stringify(assets) + ', RELEASE=' + JSON.stringify(version) + ';',
+    js:
+      'import {createRequire as createNodeRequire} from "node:module";const require=createNodeRequire(import.meta.url);const BUNDLE_ASSETS=' +
+      JSON.stringify(assets) +
+      ', RELEASE=' +
+      JSON.stringify(version) +
+      ';',
   },
 })
 mkdirSync('dist', { recursive: true })

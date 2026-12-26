@@ -68,6 +68,7 @@ ENV
   chmod 0600 /etc/rent-book/settings.env
 fi
 install -m 0755 "$ops/sync.sh" "$base/sync.sh"
+install -m 0755 "$ops/mysql-migrate.sh" "$base/mysql-migrate.sh"
 for unit in rent-book.service rent-book-{sync,backup}.{service,timer}; do
   install -m 0644 "$ops/$unit" "/etc/systemd/system/$unit"
 done

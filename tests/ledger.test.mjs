@@ -3,53 +3,12 @@ import { strict as assert } from 'node:assert'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync, copyFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
+import { origin, uid, pass, sample, post, harness } from './fixtures.mjs'
 import { application, config, init, importList, version } from '../dist/rent.mjs'
 import { openLedger, integrity } from '../src/server/store.mjs'
 const tmp = () => mkdtempSync(join(tmpdir(), 'ledger-test-'))
-const origin = 'https://local.invalid'
-const uid = () => randomUUID()
-const pass = randomBytes(24).toString('hex')
-const sample = () => ({
-  id: uid(),
-  tenant: '测试用户甲',
-  home: '模拟房源',
-  phone: '',
-  start: '2024-08-31',
-  months: 12,
-  cycle: '6',
-  monthly: 260000,
-  advance: 7,
-  deposit: 200000,
-  note: '',
-  due: {},
-})
-const post = (rev, action) => ({ task: 'mutate', rev, action })
-function harness(app) {
-  return async function send(url, input = null, ticket = '', expected = 200, override = {}) {
-    const req = new Request(origin + url, {
-      method: input ? 'POST' : 'GET',
-      headers: {
-        'content-type': 'application/json',
-        'sec-fetch-site': 'same-origin',
-        'x-rent-book': '1',
-        origin,
-        cookie: ticket,
-        ...override,
-      },
-      body: input ? JSON.stringify(input) : undefined,
-    })
-    const res = await app.route(req)
-    const data = await res.json()
-    assert.equal(res.status, expected, JSON.stringify(data).slice(0, 180))
-    if (expected !== 200) {
-      assert(!data.book)
-      assert(!data.members)
-      assert(!data.events)
-    }
-    return [data, res.headers.get('set-cookie')?.split(';')[0]]
-  }
-}
+
 test('首次密码校验失败不落盘，重试可在同一目录完成初始化', async (t) => {
   const dir = tmp()
   t.after(() => rmSync(dir, { force: true, recursive: true }))
@@ -70,7 +29,7 @@ test('发布前校验、权限、重开数据库、备份和恢复', async (t) =
   assert(!existsSync(cfg.file))
   await init(cfg, pass)
   await assert.rejects(() => init(cfg, pass))
-  let app = application(cfg),
+  let app = await application(cfg),
     send = harness(app)
   const page = await app.route(new Request(origin + '/'))
   assert((await page.text()).includes('收租手记'))
@@ -126,7 +85,7 @@ test('发布前校验、权限、重开数据库、备份和恢复', async (t) =
   const backups = readdirSync(cfg.backups).filter((x) => x.endsWith('.sqlite'))
   assert.equal(backups.length, 1)
   app.close()
-  app = application(cfg)
+  app = await application(cfg)
   send = harness(app)
   assert.deepEqual((await send('/api/book', null, owner))[0], view)
   assert.equal((await send('/api/book', null, guest))[0].person.owner, false)
@@ -146,7 +105,7 @@ test('发布前校验、权限、重开数据库、备份和恢复', async (t) =
   await init(other, pass)
   await importList(other, file)
   await assert.rejects(() => importList(other, file))
-  const restored = application(other),
+  const restored = await application(other),
     request = harness(restored)
   const [, ticket] = await request('/api/owner', { password: pass })
   assert.deepEqual((await request('/api/book', null, ticket))[0].book, view.book)
@@ -162,7 +121,7 @@ test('回收站支持同名重建，隔离删除数据，拒绝越权、重复�
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const cfg = config(dir, origin)
   await init(cfg, pass)
-  let app = application(cfg)
+  let app = await application(cfg)
   t.after(() => app.close())
   let send = harness(app)
   const [, owner] = await send('/api/owner', { password: pass })
@@ -209,7 +168,7 @@ test('回收站支持同名重建，隔离删除数据，拒绝越权、重复�
   await change(4, { op: 'new', lease: next, paid: [{ ...rent, leaseId: next.id }] }, 400)
   await change(4, { op: 'new', lease: next, paid: [] })
   app.close()
-  app = application(cfg)
+  app = await application(cfg)
   send = harness(app)
   const restored = await change(5, undo)
   assert.equal(restored.leases.length, 2)
@@ -230,7 +189,7 @@ test('回收站支持同名重建，隔离删除数据，拒绝越权、重复�
   const cfgCopy = config(join(dir, 'copy'), origin)
   await init(cfgCopy, pass)
   await importList(cfgCopy, file)
-  const copy = application(cfgCopy)
+  const copy = await application(cfgCopy)
   t.after(() => copy.close())
   const load = harness(copy)
   const [, ticket] = await load('/api/owner', { password: pass })

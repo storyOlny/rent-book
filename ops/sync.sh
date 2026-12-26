@@ -31,6 +31,16 @@ app() {
   runuser -u rentapp -- env -i HOME="$data" RENT_DATA="$data" \
     PATH="$base/node/bin:/usr/bin:/bin" "$node" "$@"
 }
+check_storage() {
+  [[ ! -e "$data/mysql.pending" ]] || die "MySQL 迁移待确认，暂停发布。"
+  if [[ -e "$data/mysql.active" ]]; then
+    [[ -s "$data/mysql.active" && -s "$data/mysql.env" ]] || die "MySQL 配置不完整，停止发布。"
+    [[ "$(app "$1" storage)" == mysql ]] || die "不能发布仅支持 SQLite 的程序。"
+  else
+    [[ -s "$data/ledger.sqlite" ]] || die "缺少 SQLite 账本，停止发布。"
+  fi
+  [[ -s "$data/owner.json" ]] || die "缺少房东配置，停止发布。"
+}
 activate() {
   ln -sfnT "$base/releases/$1" "$base/.current-next"
   mv -Tf "$base/.current-next" "$base/current"
@@ -82,7 +92,7 @@ elif [[ "$mode" != --first ]]; then
   die "尚未初始化，请先执行安装脚本。"
 fi
 if [[ -n "$previous" || "$mode" != --first ]]; then
-  [[ -s "$data/owner.json" && -s "$data/ledger.sqlite" ]] || die "账本或密码配置缺失，停止发布。"
+  check_storage "$base/current/rent.mjs"
 fi
 if [[ "$mode" == --first && -z "$previous" && -s "$base/initial/rent.mjs" ]]; then
   sha=$(cat "$base/initial/revision")
@@ -140,7 +150,8 @@ else
   next=''
 fi
 
-if [[ ! -e "$data/ledger.sqlite" && ! -e "$data/owner.json" && -z "$previous" && "$mode" == --first ]]; then
+if [[ ! -e "$data/ledger.sqlite" && ! -e "$data/owner.json" && ! -e "$data/mysql.active" &&
+      ! -e "$data/mysql.pending" && -z "$previous" && "$mode" == --first ]]; then
   [[ -t 0 ]] || die "首次安装需要交互终端，请登录服务器后操作。"
   echo '请为《收租手记》设置独立的网页登录密码。输入时不会显示字符，按 Ctrl+C 可取消。'
   while true; do
@@ -166,7 +177,7 @@ if [[ ! -e "$data/ledger.sqlite" && ! -e "$data/owner.json" && -z "$previous" &&
   printf '%s\n' "$password" | app "$release/rent.mjs" init
   unset password confirmation
 else
-  [[ -s "$data/owner.json" && -s "$data/ledger.sqlite" ]] || die "检测到不完整的数据，请先检查。"
+  check_storage "$release/rent.mjs"
   backup_program="${previous:-$sha}"
   app "$base/releases/$backup_program/rent.mjs" backup release
 fi

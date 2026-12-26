@@ -60,12 +60,14 @@ async function session(ctx: Context, req: Request): Promise<Session | null> {
     )
     .bind(hash, Date.now())
     .first<{ id: string; nickname: string }>()
-  return m?.nickname ? { account: 'member:' + m.id, owner: false, name: m.nickname, digest: hash } : null
+  return m?.nickname
+    ? { account: 'member:' + m.id, owner: false, name: m.nickname, digest: hash }
+    : null
 }
 
 async function readBook(db: any): Promise<Book> {
   const rows = await db
-    .prepare('SELECT revision,author,recorded,change FROM rent_journal ORDER BY revision')
+    .prepare('SELECT revision,author,recorded,`change` FROM rent_journal ORDER BY revision')
     .all<{ revision: number; author: string; recorded: string; change: string }>()
   let b = empty
   for (const r of rows.results) {
@@ -108,7 +110,7 @@ async function join(db: any, a: Extract<Command, { task: 'join' }>) {
   if (!m) return badCode()
   if (m.nickname && m.nickname !== a.nickname) return failure('请填写首次加入该账本时的昵称。')
   const nickname = m.nickname ?? a.nickname
-  // The insert and consume run in one SQLite transaction. The guard is repeated
+  // The insert and consume run in one transaction. The guard is repeated
   // here so two concurrent redemptions cannot both register devices.
   const inserted = await db.batch([
     db
@@ -215,14 +217,20 @@ export async function handle(ctx: Context, req: Request) {
       ? ''
       : ` WHERE EXISTS(SELECT 1 FROM rent_devices d JOIN rent_members m ON m.id=d.member_id
         WHERE d.digest=? AND d.expires>? AND m.revoked IS NULL)`
-    const inserted = await db
-      .prepare(
-        `INSERT OR IGNORE INTO rent_journal(revision,account,author,recorded,change)
-      SELECT ?,?,?,?,?` + guard
-      )
-      .bind(...values, ...(who.owner ? [] : [who.digest, Date.now()]))
-      .run()
-    if (!inserted.meta.changes) return clash()
+    // The primary key on revision is the final concurrency guard. Never use
+    // INSERT IGNORE on MySQL: it can silently truncate data as well.
+    try {
+      const inserted = await db
+        .prepare(
+          'INSERT INTO rent_journal(revision,account,author,recorded,`change`) SELECT ?,?,?,?,?' + guard
+        )
+        .bind(...values, ...(who.owner ? [] : [who.digest, Date.now()]))
+        .run()
+      if (!inserted.meta.changes) return clash()
+    } catch (error: any) {
+      if (error?.code === 'ER_DUP_ENTRY' || error?.errcode === 1555) return clash()
+      throw error
+    }
     return respond(await view(db, who, reduce(book, a.action, who.name, at)))
   } catch (e) {
     if (e instanceof Invalid) return failure(e.message)

@@ -36,3 +36,8 @@ id_ed25519*
 # Local automation keys must stay outside the repository.
 rent-book-actions
 rent-book-actions.pub
+
+# Only the reviewed, empty MySQL schema may be committed.
+!/ops/mysql-schema.sql
+mysql.active
+mysql.pending

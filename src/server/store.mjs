@@ -1,5 +1,13 @@
 import { DatabaseSync, backup } from 'node:sqlite'
-import { mkdirSync, renameSync, chmodSync, existsSync, unlinkSync, readdirSync, statSync } from 'node:fs'
+import {
+  mkdirSync,
+  renameSync,
+  chmodSync,
+  existsSync,
+  unlinkSync,
+  readdirSync,
+  statSync,
+} from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { schema } from './schema.mjs'
@@ -82,7 +90,7 @@ export function integrity(db) {
   }
 }
 export async function snapshot(db, dir, tag = 'daily') {
-  if (!['daily', 'release', 'import', 'manual'].includes(tag)) throw Error('未知备份类型')
+  if (!['daily', 'release', 'import', 'manual', 'migration'].includes(tag)) throw Error('未知备份类型')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const end = join(
     dir,
