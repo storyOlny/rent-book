@@ -29,9 +29,9 @@ node dist/check-mysql.mjs
 
 ## 1. 准备空数据库
 
-在 RDS 中创建专用的空库 `rent_book`，字符集选 `utf8mb4`。允许应用服务器的私网 IP 访问数据库。在目标库用建表账号执行一次 [mysql-schema.sql](ops/mysql-schema.sql)。确认当前选中的数据库和表名，遇到已有同名表请停止核对。脚本不删除表。
+在 RDS 中创建专用的空库 `rent_book`，字符集选 `utf8mb4`。允许应用服务器的私网 IP 访问数据库。按[结构版本管理与 SQL 留痕](database/README.md)配置独立迁移账号并执行 `npm run db:status -- rent_book`。空库使用 `npm run db:migrate -- rent_book`。原先已建好五张表的环境，核对一致后才执行 `npm run db:baseline -- rent_book`。上述两条写入命令按实际情况选用。用 `npm run db:history -- rent_book` 查看记录。
 
-给应用账号 `rent_user` 授予该库的 SELECT、INSERT、UPDATE 和 DELETE 权限。迁移和日常运行都使用这个账号。数据库中有流水、共同记账成员、授权设备、房东会话和账本标识五张表。金额继续按分保存，租约、回收站和收支状态从流水重建。请勿直接在数据库工具中改流水。
+给应用账号 `rent_user` 授予该库的 SELECT、INSERT、UPDATE 和 DELETE 权限。迁移和日常运行都使用这个账号。账本使用流水、共同记账成员、授权设备、房东会话和账本标识五张业务表。另有一张独立的结构迁移历史表，不纳入业务快照。金额继续按分保存，租约、回收站和收支状态从流水重建。请勿直接在数据库工具中改流水。
 
 ## 2. 接入 ECS
 

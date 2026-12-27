@@ -6,7 +6,13 @@
 
 只想测试连接时，可在已能连接 RDS 的电脑上构建后运行 `node dist/check-mysql.mjs`。程序逐项询问连接参数，只查询会话和表信息。无需网站域名、线上账本或写权限。
 
-参见 [MySQL 接入和迁移指南](MYSQL.md) 和 [建表脚本](ops/mysql-schema.sql)。已运行的 SQLite 账本可以先做迁移演练。只有手动确认切换后，应用、发布检查、定时备份才改用 MySQL。发布本身不会切库。
+### 其他环境如何建表
+
+[初始五表 SQL](database/migrations/V001__init.sql) · [执行与留痕说明](database/README.md) · [只读核对](database/verify.sql)
+
+配置独立迁移凭据后，先用 `npm run db:status -- rent_book_test` 核对目标库。新库用 `db:migrate` 初始化。已有五表的库只在结构匹配后用 `db:baseline` 登记。迁移状态通过 `db:history` 查询。以上操作不切换账本。
+
+参见 [MySQL 接入和迁移指南](MYSQL.md)。已运行的 SQLite 账本可以先做迁移演练。只有手动确认切换后，应用、发布检查、定时备份才改用 MySQL。发布本身不会切库。
 
 ## 能记什么
 

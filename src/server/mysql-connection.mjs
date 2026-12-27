@@ -1,3 +1,4 @@
+import { auditedPool } from './mysql-audit.mjs'
 import { createPool } from 'mysql2/promise'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ export function mysqlPool(root) {
   return createMysqlPool(parseEnv(readFileSync(file, 'utf8')))
 }
 
-export function createMysqlPool(env) {
+export function createMysqlPool(env, source = 'application') {
   const { MYSQL_HOST: host, MYSQL_USER: user, MYSQL_PASSWORD: password, MYSQL_DATABASE: database } = env
   const port = Number(env.MYSQL_PORT || 3306)
   if (
@@ -44,7 +45,7 @@ export function createMysqlPool(env) {
           minVersion: 'TLSv1.2',
         }
       : undefined
-  return createPool({
+  const pool = createPool({
     host,
     port,
     database,
@@ -60,6 +61,7 @@ export function createMysqlPool(env) {
     connectTimeout: 8000,
     enableKeepAlive: true,
   })
+  return auditedPool(pool, source)
 }
 
 const required = ['rent_meta', 'rent_journal', 'rent_members', 'rent_devices', 'owner_sessions']

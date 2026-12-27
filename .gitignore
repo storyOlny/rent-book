@@ -37,7 +37,11 @@ id_ed25519*
 rent-book-actions
 rent-book-actions.pub
 
-# Only the reviewed, empty MySQL schema may be committed.
+# Only reviewed schema files belong in Git. Keep dumps and real data out.
 !/ops/mysql-schema.sql
 mysql.active
 mysql.pending
+
+!/database/history.sql
+!/database/migrations/V[0-9][0-9][0-9]__*.sql
+!/database/verify.sql

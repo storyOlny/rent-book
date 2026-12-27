@@ -9,7 +9,12 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:mysql": "RENT_TEST_MYSQL=1 node --test tests/*.test.mjs"
+    "test:mysql": "RENT_TEST_MYSQL=1 node --test tests/*.test.mjs",
+    "db:check": "node database/cli.mjs check",
+    "db:status": "node database/cli.mjs status",
+    "db:baseline": "node database/cli.mjs baseline",
+    "db:migrate": "node database/cli.mjs apply",
+    "db:history": "node database/cli.mjs history"
   },
   "devDependencies": {
     "esbuild": "0.28.0",
